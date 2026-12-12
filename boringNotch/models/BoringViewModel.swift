@@ -17,6 +17,7 @@ class BoringViewModel: NSObject, ObservableObject {
     let animation: Animation?
 
     @Published var contentType: ContentType = .normal
+    @Published var currentView: NotchViews = .home
     @Published private(set) var notchState: NotchState = .closed
 
     @Published var dragDetectorTargeting: Bool = false
@@ -63,9 +64,11 @@ class BoringViewModel: NSObject, ObservableObject {
             .map { shelf, drag, general in
                 shelf || drag || general
             }
-            .assign(to: \.anyDropZoneTargeting, on: self)
-            .store(in: &cancellables)
+            .assign(to: &$anyDropZoneTargeting)
         
+        coordinator.resetTabs
+            .sink { [weak self] in self?.currentView = .home }
+            .store(in: &cancellables)
         setupDetectorObserver()
     }
     
@@ -211,10 +214,10 @@ class BoringViewModel: NSObject, ObservableObject {
 
         // Set the current view to shelf if it contains files and the user enables openShelfByDefault
         // Otherwise, if the user has not enabled openLastShelfByDefault, set the view to home
-    if !ShelfStateViewModel.shared.isEmpty && Defaults[.openShelfByDefault] {
-            coordinator.currentView = .shelf
+        if !ShelfStateViewModel.shared.isEmpty && Defaults[.openShelfByDefault] {
+            currentView = .shelf
         } else if !coordinator.openLastTabByDefault {
-            coordinator.currentView = .home
+            currentView = .home
         }
     }
 

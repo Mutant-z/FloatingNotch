@@ -9,7 +9,6 @@ import AVFoundation
 import Combine
 import Defaults
 import KeyboardShortcuts
-import Sparkle
 import SwiftUI
 
 @main
@@ -18,27 +17,19 @@ struct DynamicNotchApp: App {
     @Default(.menubarIcon) var showMenuBarIcon
     @Environment(\.openWindow) var openWindow
 
-    let updaterController: SPUStandardUpdaterController
-
-    init() {
-        updaterController = SPUStandardUpdaterController(
-            startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
-
-        // Initialize the settings window controller with the updater controller
-        SettingsWindowController.shared.setUpdaterController(updaterController)
-    }
-
     var body: some Scene {
-        MenuBarExtra("boring.notch", systemImage: "sparkle", isInserted: $showMenuBarIcon) {
+        MenuBarExtra("FloatingNotch", systemImage: "sparkle", isInserted: $showMenuBarIcon) {
             Button("Settings") {
                 DispatchQueue.main.async {
                     SettingsWindowController.shared.showWindow()
                 }
             }
             .keyboardShortcut(KeyEquivalent(","), modifiers: .command)
-            CheckForUpdatesView(updater: updaterController.updater)
+            Button("Open FloatingNotch") {
+                NotificationCenter.default.post(name: .openFloatingIsland, object: nil)
+            }
             Divider()
-            Button("Restart Boring Notch") {
+            Button("Restart FloatingNotch") {
                 ApplicationRelauncher.restart()
             }
             Button("Quit", role: .destructive) {
@@ -60,12 +51,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var whatsNewWindow: NSWindow?
     var timer: Timer?
     var closeNotchTask: Task<Void, Never>?
-    private var previousScreens: [NSScreen]?
+    private var previousFrames: [String: CGRect] = [:]
+    private var screenRefresh: Task<Void, Never>?
     private var onboardingWindowController: NSWindowController?
     private var screenLockedObserver: Any?
     private var screenUnlockedObserver: Any?
     private var isScreenLocked: Bool = false
-    private var windowScreenDidChangeObserver: Any?
     private var dragDetectors: [String: DragDetector] = [:] // UUID -> DragDetector
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -82,6 +73,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             DistributedNotificationCenter.default().removeObserver(observer)
             screenUnlockedObserver = nil
         }
+        screenRefresh?.cancel()
         MusicManager.shared.destroy()
         cleanupDragDetectors()
         cleanupWindows()
@@ -90,7 +82,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     func onScreenLocked(_ notification: Notification) {
+        cleanupDragDetectors()
         isScreenLocked = true
+        IslandPreferences.shared.locked = isScreenLocked
         if !Defaults[.showOnLockScreen] {
             cleanupWindows()
         } else {
@@ -101,11 +95,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     func onScreenUnlocked(_ notification: Notification) {
         isScreenLocked = false
+        IslandPreferences.shared.locked = isScreenLocked
         if !Defaults[.showOnLockScreen] {
             adjustWindowPosition(changeAlpha: true)
         } else {
             disableSkyLightOnAllWindows()
         }
+        setupDragDetectors()
     }
     
     @MainActor
@@ -157,10 +153,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         } else if let window = window {
             window.close()
             NotchSpaceManager.shared.notchSpace.windows.remove(window)
-            if let obs = windowScreenDidChangeObserver {
-                NotificationCenter.default.removeObserver(obs)
-                windowScreenDidChangeObserver = nil
-            }
             self.window = nil
         }
     }
@@ -175,16 +167,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupDragDetectors() {
         cleanupDragDetectors()
 
-        guard Defaults[.expandedDragDetection] else { return }
+        guard !isScreenLocked, Defaults[.expandedDragDetection] else { return }
 
         if Defaults[.showOnAllDisplays] {
             for screen in NSScreen.screens {
                 setupDragDetectorForScreen(screen)
             }
         } else {
-            let preferredScreen: NSScreen? = window?.screen
-                ?? NSScreen.screen(withUUID: coordinator.selectedScreenUUID)
-                ?? NSScreen.main
+            let preferredScreen = vm.screenUUID.flatMap { NSScreen.screen(withUUID: $0) }
 
             if let screen = preferredScreen {
                 setupDragDetectorForScreen(screen)
@@ -209,8 +199,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         
         let detector = DragDetector(notchRegion: notchRegion)
         
+        detector.onDragMove = { point in
+            guard Defaults[.boringShelf], abs(point.x - screenFrame.midX) <= 40, point.y >= screenFrame.maxY - 3,
+                  screenFrame.contains(point), IslandPreferences.shared.usesIsland(screen),
+                  NSPasteboard(name: .drag).types?.contains(.fileURL) == true else { return }
+            NotificationCenter.default.post(name: .islandFileDrag, object: uuid)
+        }
         detector.onDragEntersNotchRegion = { [weak self] in
             Task { @MainActor in
+                guard !IslandPreferences.shared.usesIsland(screen) else { return }
                 self?.handleDragEntersNotchRegion(onScreen: screen)
             }
         }
@@ -224,10 +221,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         
         if Defaults[.showOnAllDisplays], let viewModel = viewModels[uuid] {
             viewModel.open()
-            coordinator.currentView = .shelf
+            viewModel.currentView = .shelf
         } else if !Defaults[.showOnAllDisplays], let windowScreen = window?.screen, screen == windowScreen {
             vm.open()
-            coordinator.currentView = .shelf
+            vm.currentView = .shelf
         }
     }
 
@@ -244,23 +241,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             window.disableSkyLight()
         }
 
-        window.contentView = NSHostingView(
-            rootView: ContentView()
+        window.ignoresMouseEvents = true
+        positionWindow(window, on: screen)
+        let host = NSHostingView(
+            rootView: FloatingIsland(controller: IslandController(window: window, model: viewModel), model: viewModel)
                 .environmentObject(viewModel)
         )
 
+        host.sizingOptions = []
+        window.contentView = host
         window.orderFrontRegardless()
         NotchSpaceManager.shared.notchSpace.windows.insert(window)
 
-        // Observe when the window's screen changes so we can update drag detectors
-        windowScreenDidChangeObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.didChangeScreenNotification,
-            object: window,
-            queue: .main) { [weak self] _ in
-                Task { @MainActor in
-                    self?.setupDragDetectors()
-                }
-        }
         return window
     }
 
@@ -309,9 +301,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(
             forName: Notification.Name.automaticallySwitchDisplayChanged, object: nil, queue: nil
         ) { [weak self] _ in
-            guard let self = self, let window = self.window else { return }
             Task { @MainActor in
-                window.alphaValue = self.coordinator.selectedScreenUUID == self.coordinator.preferredScreenUUID ? 1 : 0
+                self?.adjustWindowPosition(changeAlpha: true)
+                self?.setupDragDetectors()
             }
         }
 
@@ -410,16 +402,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        if !Defaults[.showOnAllDisplays] {
-            let viewModel = self.vm
-            let window = createBoringNotchWindow(
-                for: NSScreen.main ?? NSScreen.screens.first!, with: viewModel)
-            self.window = window
-            adjustWindowPosition(changeAlpha: true)
-        } else {
-            adjustWindowPosition(changeAlpha: true)
-        }
-
+        adjustWindowPosition(changeAlpha: true)
         setupDragDetectors()
 
         if coordinator.firstLaunch {
@@ -435,7 +418,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        previousScreens = NSScreen.screens
+        previousFrames = displayFrames()
     }
 
     func playWelcomeSound() {
@@ -454,27 +437,27 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    private func displayFrames() -> [String: CGRect] {
+        NSScreen.screens.reduce(into: [:]) { frames, screen in
+            if let id = screen.displayUUID { frames[id] = screen.frame }
+        }
+    }
+
     @objc func screenConfigurationDidChange() {
-        let currentScreens = NSScreen.screens
-
-        let screensChanged =
-            currentScreens.count != previousScreens?.count
-            || Set(currentScreens.compactMap { $0.displayUUID })
-                != Set(previousScreens?.compactMap { $0.displayUUID } ?? [])
-            || Set(currentScreens.map { $0.frame }) != Set(previousScreens?.map { $0.frame } ?? [])
-
-        previousScreens = currentScreens
-
-        if screensChanged {
-            DispatchQueue.main.async { [weak self] in
-                self?.cleanupWindows()
-                self?.adjustWindowPosition()
-                self?.setupDragDetectors()
-            }
+        screenRefresh?.cancel()
+        screenRefresh = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled, let self else { return }
+            let frames = displayFrames()
+            guard frames != previousFrames else { return }
+            previousFrames = frames
+            adjustWindowPosition()
+            setupDragDetectors()
         }
     }
 
     @objc func adjustWindowPosition(changeAlpha: Bool = false) {
+        guard !isScreenLocked || Defaults[.showOnLockScreen] else { return }
         if Defaults[.showOnAllDisplays] {
             let currentScreenUUIDs = Set(NSScreen.screens.compactMap { $0.displayUUID })
 
@@ -519,14 +502,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 coordinator.selectedScreenUUID = mainUUID
                 selectedScreen = mainScreen
             } else {
-                if let window = window {
-                    window.alphaValue = 0
-                }
+                vm.screenUUID = nil
+                cleanupWindows()
                 return
             }
 
             vm.screenUUID = selectedScreen.displayUUID
-            vm.notchSize = getClosedNotchSize(screenUUID: selectedScreen.displayUUID)
+            if vm.notchState == .closed {
+                vm.notchSize = getClosedNotchSize(screenUUID: selectedScreen.displayUUID)
+            }
 
             if window == nil {
                 window = createBoringNotchWindow(for: selectedScreen, with: vm)
@@ -605,15 +589,7 @@ extension Notification.Name {
     static let expandedDragDetectionChanged = Notification.Name("expandedDragDetectionChanged")
 }
 
-extension CGRect: @retroactive Hashable {
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(origin.x)
-        hasher.combine(origin.y)
-        hasher.combine(size.width)
-        hasher.combine(size.height)
-    }
-
-    public static func == (lhs: CGRect, rhs: CGRect) -> Bool {
-        return lhs.origin == rhs.origin && lhs.size == rhs.size
-    }
+extension IslandPreferences {
+    var allDisplays: Bool { Defaults[.showOnAllDisplays] }
+    var hoverEnabled: Bool { Defaults[.openNotchOnHover] }
 }

@@ -113,6 +113,10 @@ struct AudioSpectrumView: NSViewRepresentable {
         return spectrum
     }
     
+    static func dismantleNSView(_ nsView: AudioSpectrum, coordinator: ()) {
+        nsView.setPlaying(false)
+    }
+
     func updateNSView(_ nsView: AudioSpectrum, context: Context) {
         nsView.setPlaying(isPlaying)
     }
