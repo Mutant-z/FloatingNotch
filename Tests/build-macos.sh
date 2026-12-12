@@ -11,8 +11,16 @@ case "$config" in
   *) echo 'Expected Debug or Release' >&2; exit 2 ;;
 esac
 derived="${FLOATING_DERIVED_DATA:-$HOME/Library/Developer/Xcode/DerivedData/FloatingNotch-Local}"
+settings=()
+if [[ "$config" == Release ]]; then
+  settings+=(ONLY_ACTIVE_ARCH=NO 'ARCHS=arm64 x86_64')
+fi
+if [[ -n "${GITHUB_RUN_NUMBER:-}" ]]; then
+  settings+=("CURRENT_PROJECT_VERSION=$GITHUB_RUN_NUMBER")
+fi
 xcodebuild -project boringNotch.xcodeproj -scheme boringNotch \
-  -configuration "$config" -destination 'platform=macOS' -derivedDataPath "$derived" \
+  -configuration "$config" -destination 'generic/platform=macOS' -derivedDataPath "$derived" \
+  ${settings[@]+"${settings[@]}"} \
   -onlyUsePackageVersionsFromResolvedFile build
 app="$derived/Build/Products/$config/FloatingNotch.app"
 helper="$app/Contents/XPCServices/BoringNotchXPCHelper.xpc"
