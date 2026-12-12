@@ -17,8 +17,6 @@ jobs:
   build:
     runs-on: macos-26
     timeout-minutes: 45
-    env:
-      FLOATING_DERIVED_DATA: ${{ runner.temp }}/DerivedData
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,11 +24,11 @@ jobs:
       - name: Verify sources and run regression tests
         run: bash Tests/verify.sh
       - name: Compile universal app and verify signatures
-        run: bash Tests/build-macos.sh Release
+        run: FLOATING_DERIVED_DATA="$RUNNER_TEMP/DerivedData" bash Tests/build-macos.sh Release
       - name: Package ZIP and disk image
         run: |
           set -euo pipefail
-          app="$FLOATING_DERIVED_DATA/Build/Products/Release/FloatingNotch.app"
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Release/FloatingNotch.app"
           lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/FloatingNotch"
           lipo -verify_arch arm64 x86_64 "$app/Contents/XPCServices/BoringNotchXPCHelper.xpc/Contents/MacOS/BoringNotchXPCHelper"
           name="FloatingNotch-$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")-$GITHUB_RUN_NUMBER-universal"
