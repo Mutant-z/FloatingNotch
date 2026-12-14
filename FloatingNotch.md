@@ -16,6 +16,6 @@
 
 - [TheBoredTeam/boring.notch](https://github.com/TheBoredTeam/boring.notch) · 默认分支 main · [b7611bb](https://github.com/TheBoredTeam/boring.notch/commit/b7611bbf32c627a3427408fc142486900d71a23f)。
 - 直接在项目根目录检出，保留 Git、上游 [README](README.md)、[LICENSE](LICENSE) 和原工程名。不是从旧版 2.7.3 的临时文件拼装。
-- 采用浅克隆，工作树完整，历史不完整。origin 仍指向上游，不要直接推送。文档为本地新增，尚未提交。
+- 完整历史，工作树完整。origin 是自有 fork（Mutant-z/FloatingNotch），不要直接向上游推送。FloatingNotch.md 与 docs/ 已提交。
 
-**从哪里开始：** 在本目录运行 `bash Tests/verify.sh`；安装完整 Xcode 后运行 `bash Tests/build-macos.sh Debug`。按第 6 篇在无刘海屏和混合双屏上复测。
+**从哪里开始：** 在本目录运行 `bash Tests/verify.sh` 与 `bash Tests/acceptance.sh`；运行 `bash Tests/build-macos.sh Debug`（或 `Release`）完成整包构建。按第 6 篇在 Mac mini、无刘海屏和混合双屏上复测。

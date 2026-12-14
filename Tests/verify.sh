@@ -15,7 +15,16 @@ done
 test "$(grep -Fc 'PRODUCT_BUNDLE_IDENTIFIER = local.floatingnotch.desktop;' "$project")" -eq 2
 test "$(grep -Fc 'PRODUCT_BUNDLE_IDENTIFIER = local.floatingnotch.desktop.BoringNotchXPCHelper;' "$project")" -eq 2
 grep -Fq 'local.floatingnotch.desktop.BoringNotchXPCHelper' boringNotch/XPCHelperClient/XPCHelperClient.swift
-if grep -E 'SUFeedURL|startingUpdater: true|CheckForUpdatesView\(' boringNotch/Info.plist boringNotch/boringNotchApp.swift boringNotch/components/Settings/SettingsView.swift; then
+if grep -R -n -E --include='*.swift' 'import (Sparkle|LaunchAtLogin)|SPUStandardUpdaterController|CheckForUpdatesView\(' boringNotch; then
+  echo 'Upstream updater code is still referenced' >&2
+  exit 1
+fi
+if grep -E 'SUFeedURL|startingUpdater: true' boringNotch/Info.plist boringNotch/boringNotchApp.swift; then
+  exit 1
+fi
+if grep -E 'LaunchAtLogin in Frameworks|productName = Sparkle|XCRemoteSwiftPackageReference "Sparkle"|SoftwareUpdater.swift|spks|spki' \
+  "$project" boringNotch/boringNotch.entitlements; then
+  echo 'Upstream updater package or entitlement is still present' >&2
   exit 1
 fi
 git diff --check
@@ -23,5 +32,7 @@ echo 'PASS: source parsing and project checks (not an application build)'
 swiftc -swift-version 5 boringNotch/IslandPolicy.swift boringNotch/FloatingIsland.swift \
   Tests/Panel/*.swift -o "$scratch/panel"
 "$scratch/panel"
+swiftc -swift-version 5 -typecheck boringNotch/IslandPolicy.swift boringNotch/FloatingIsland.swift \
+  boringNotch/extensions/NSScreen+UUID.swift Tests/Panel/Services.swift Tests/Acceptance/RealScreenCheck.swift
 swiftc -typecheck Tests/Profile.swift
 swiftc -swift-version 5 -typecheck boringNotch/extensions/NSScreen+UUID.swift

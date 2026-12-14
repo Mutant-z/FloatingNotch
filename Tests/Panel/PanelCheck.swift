@@ -22,14 +22,17 @@ extension NSScreen {
 struct PanelCheck {
     @MainActor static func main() async throws {
         _ = NSApplication.shared
+        IslandPreferences.shared.displays["flat"] = IslandOptions(mode: .automatic)
+        IslandPreferences.shared.displays["other"] = IslandOptions(mode: .automatic)
         let model = BoringViewModel()
         model.screenUUID = "flat"
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
         let hot = CGPoint(x: 720, y: 899)
         let away = CGPoint(x: 340, y: 700)
+        var location = hot
         var holding = false
-        let input = IslandController.PointerInput(location: { hot }, pressed: { holding })
+        let input = IslandController.PointerInput(location: { location }, pressed: { holding })
         let controller = IslandController(window: panel, model: model, input: input)
         let root = FloatingIsland(controller: controller, model: model)
         let host = NSHostingView(rootView: root)
@@ -37,6 +40,29 @@ struct PanelCheck {
         panel.contentView = host
         controller.start()
         precondition(panel.ignoresMouseEvents && controller.phase == .hidden)
+        // Persistent mode accepts the visible capsule, below the top-edge hot zone.
+        IslandPreferences.shared.displays["flat"] = IslandOptions()
+        try await Task.sleep(for: .milliseconds(450))
+        location = CGPoint(x: 720, y: 887)
+        controller.refresh()
+        controller.handlePointer(.mouseMoved, point: location)
+        precondition(controller.phase == .compact && !panel.ignoresMouseEvents)
+        try await Task.sleep(for: .milliseconds(400))
+        // Hovering the visible capsule should open it in persistent mode.
+        precondition(controller.phase == .expanded)
+        controller.handlePointer(.keyDown, point: location, escape: true)
+        precondition(controller.phase == .compact)
+        controller.handlePointer(.mouseMoved, point: away)
+        location = CGPoint(x: 720, y: 887)
+        controller.handlePointer(.mouseMoved, point: location)
+        controller.handlePointer(.leftMouseDown, point: location)
+        precondition(controller.phase == .expanded)
+        controller.handlePointer(.keyDown, point: location, escape: true)
+        location = hot
+        IslandPreferences.shared.displays["flat"] = IslandOptions(mode: .automatic)
+        try await Task.sleep(for: .milliseconds(450))
+        controller.handlePointer(.mouseMoved, point: away)
+        controller.refresh()
         MusicManager.shared.isPlaying = true
         try await Task.sleep(for: .milliseconds(100))
         precondition(panel.ignoresMouseEvents && controller.phase == .compact)
@@ -79,6 +105,38 @@ struct PanelCheck {
         controller.handlePointer(.leftMouseUp, point: hot)
         try await Task.sleep(for: .milliseconds(400))
         precondition(controller.phase == .hidden && panel.ignoresMouseEvents)
+
+        // A file drag keeps the panel open while the button is held even when
+        // the pointer leaves the panel; releasing outside closes it afterwards.
+        location = away
+        holding = true
+        NotificationCenter.default.post(name: .islandFileDrag, object: "flat")
+        precondition(controller.phase == .expanded && model.currentView == .shelf)
+        controller.handlePointer(.mouseMoved, point: away)
+        try await Task.sleep(for: .milliseconds(400))
+        precondition(controller.phase == .expanded)
+        holding = false
+        controller.handlePointer(.leftMouseUp, point: away)
+        try await Task.sleep(for: .milliseconds(400))
+        precondition(controller.phase == .hidden && panel.ignoresMouseEvents)
+        controller.handlePointer(.mouseMoved, point: away)
+        location = hot
+
+        // Esc from a global monitor only applies when the panel can accept it;
+        // a local event (app active) always closes an expanded island.
+        location = away
+        NotificationCenter.default.post(name: .openFloatingIsland, object: "flat")
+        precondition(controller.phase == .expanded)
+        controller.handlePointer(.keyDown, point: away, escape: true, global: true)
+        precondition(controller.phase == .expanded)
+        controller.handlePointer(.keyDown, point: hot, escape: true, global: true)
+        precondition(controller.phase == .hidden && panel.ignoresMouseEvents)
+        NotificationCenter.default.post(name: .openFloatingIsland, object: "flat")
+        precondition(controller.phase == .expanded)
+        controller.handlePointer(.keyDown, point: away, escape: true)
+        precondition(controller.phase == .hidden && panel.ignoresMouseEvents)
+        location = hot
+
         NotificationCenter.default.post(name: .openFloatingIsland, object: "flat")
         precondition(panel.frame.size == openNotchSize && controller.phase == .expanded)
         IslandPreferences.shared.locked = true

@@ -31,6 +31,24 @@ if plutil -extract SUFeedURL raw "$app/Contents/Info.plist" >/dev/null 2>&1; the
   echo 'Unexpected upstream update feed' >&2
   exit 1
 fi
+if [[ -e "$app/Contents/Frameworks/Sparkle.framework" ]]; then
+  echo 'Unexpected Sparkle framework' >&2
+  exit 1
+fi
+if [[ "$config" == Release ]]; then
+  if ! codesign -d --entitlements :- "$app" 2>/dev/null | grep -q 'com.apple.security.cs.disable-library-validation'; then
+    echo 'Ad-hoc hardened Release build needs disable-library-validation for embedded frameworks' >&2
+    exit 1
+  fi
+  if codesign -d --entitlements :- "$app" 2>/dev/null | grep -q 'com.apple.security.get-task-allow'; then
+    echo 'Release build must not carry get-task-allow' >&2
+    exit 1
+  fi
+  if codesign -d --entitlements :- "$helper" 2>/dev/null | grep -q 'com.apple.security.get-task-allow'; then
+    echo 'Release XPC helper must not carry get-task-allow' >&2
+    exit 1
+  fi
+fi
 codesign --verify --strict --verbose=2 "$helper"
 codesign --verify --deep --strict --verbose=2 "$app"
 echo "Local build verified: $app"

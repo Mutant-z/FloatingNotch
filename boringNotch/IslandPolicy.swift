@@ -6,7 +6,7 @@ struct IslandOptions: Codable, Equatable {
         case automatic, original, floating, manual
     }
 
-    var mode = Mode.automatic
+    var mode = Mode.floating
     var dwell = 300.0
     var fullscreenHover = false
     var showHUD = true
@@ -39,7 +39,8 @@ struct IslandProfile: Equatable {
     }
 
     func mayHover(_ options: IslandOptions) -> Bool {
-        options.mode != .manual && fullscreen != nil && (fullscreen == false || options.fullscreenHover)
+        options.mode != .manual && fullscreen != nil
+            && (fullscreen == false || options.fullscreenHover || options.mode == .floating)
     }
 }
 
@@ -58,9 +59,10 @@ struct IslandPolicy {
         guard let profile, !locked else { return .hidden }
         if open { return .expanded }
         if options.showHUD && hudDeadline > now { return .hud }
-        guard options.mode != .manual, profile.fullscreen == false, profile.height >= 16,
-              profile.frame.width >= 100, !avoiding, musicEnabled,
-              playing || pauseDeadline > now else { return .hidden }
+        guard options.mode != .manual,
+              (profile.fullscreen == false || options.mode == .floating), profile.height >= 16,
+              profile.frame.width >= 100, !avoiding,
+              options.mode == .floating || (musicEnabled && (playing || pauseDeadline > now)) else { return .hidden }
         return .compact
     }
 }

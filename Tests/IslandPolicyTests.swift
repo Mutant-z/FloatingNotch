@@ -16,6 +16,15 @@ enum IslandPolicyTests {
         }
         var options = IslandOptions()
         var policy = IslandPolicy()
+        check(options.mode == .floating, "default persistent island")
+        check(policy.phase(profile: screen(), options: options, playing: false,
+                           musicEnabled: false, open: false, locked: false, now: 10) == .compact,
+              "persistent idle without media")
+        check(policy.phase(profile: screen(fullscreen: true), options: options, playing: false,
+                           musicEnabled: false, open: false, locked: false, now: 10) == .compact,
+              "persistent island in fullscreen space")
+        check(screen(fullscreen: true).mayHover(options), "persistent island opens in fullscreen space")
+        options.mode = .automatic
         func phase(_ profile: IslandProfile? = screen(), playing: Bool = true,
                    enabled: Bool = true, open: Bool = false, locked: Bool = false,
                    now: Double = 10) -> IslandPolicy.Phase {
@@ -50,6 +59,7 @@ enum IslandPolicyTests {
         check(!options.enabled(safeTop: 0), "rollback")
         options.mode = .floating
         check(!options.enabled(safeTop: 32), "protect camera")
+        options.mode = .automatic
         policy.avoiding = true
         check(phase() == .hidden, "avoid")
         policy.avoiding = false

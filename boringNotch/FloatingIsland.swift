@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Combine
 import SwiftUI
 
@@ -44,9 +45,9 @@ struct IslandSettings: View {
         if let screen = NSScreen.screen(withUUID: id), screen.safeAreaInsets.top == 0 {
             DisclosureGroup("FloatingNotch · " + name) {
                 Picker("显示模式", selection: options.mode) {
-                    Text("自动").tag(IslandOptions.Mode.automatic)
+                    Text("自动（空闲隐藏）").tag(IslandOptions.Mode.automatic)
                     Text("原版刘海").tag(IslandOptions.Mode.original)
-                    Text("悬浮胶囊").tag(IslandOptions.Mode.floating)
+                    Text("悬浮胶囊（桌面常驻）").tag(IslandOptions.Mode.floating)
                     Text("仅手动显示").tag(IslandOptions.Mode.manual)
                 }
                 if options.wrappedValue.mode != .original {
@@ -60,8 +61,31 @@ struct IslandSettings: View {
                     Button("展开此屏幕的面板") {
                         NotificationCenter.default.post(name: .openFloatingIsland, object: id)
                     }
+                    EscPermissionRow()
                 }
                 Button("恢复默认") { preferences.displays[id] = nil }
+            }
+        }
+    }
+}
+
+private struct EscPermissionRow: View {
+    @State private var trusted = AXIsProcessTrusted()
+
+    var body: some View {
+        HStack {
+            Text(trusted ? "Esc 关闭浮岛：辅助功能已授权" : "Esc 关闭浮岛：需要辅助功能权限（沙盒应用可能被系统限制；可直接点击面板外收起）")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("检查") { trusted = AXIsProcessTrusted() }
+            Button("请求权限") {
+                let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+                _ = AXIsProcessTrustedWithOptions(options)
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                    NSWorkspace.shared.open(url)
+                }
+                trusted = AXIsProcessTrusted()
             }
         }
     }
@@ -81,10 +105,14 @@ final class IslandController: ObservableObject {
         let locked: Bool
     }
 
+    var hasRecentPlayback: Bool { policy.pauseDeadline > now }
+
     private var policy = IslandPolicy()
     private var options = IslandOptions()
     private var subscriptions = Set<AnyCancellable>()
     private var monitors: [Any] = []
+    private var keyMonitor: Any?
+    private var globalKeyMonitor: Any?
     private var dwell: Task<Void, Never>?
     private var dismissal: Task<Void, Never>?
     private var expiry: Task<Void, Never>?
@@ -115,6 +143,7 @@ final class IslandController: ObservableObject {
     func start() {
         guard subscriptions.isEmpty, let window else { return }
         stopped = false
+        window.acceptsMouseMovedEvents = true
         let center = NotificationCenter.default
         center.publisher(for: NSWindow.willCloseNotification, object: window)
             .sink { [weak self] _ in self?.stop() }.store(in: &subscriptions)
@@ -147,7 +176,7 @@ final class IslandController: ObservableObject {
                 model.open()
                 model.currentView = .shelf
                 refresh()
-                scheduleDismiss(after: 250)
+                if !pressed { scheduleDismiss(after: 250) }
             }.store(in: &subscriptions)
         center.publisher(for: NSMenu.didBeginTrackingNotification)
             .merge(with: center.publisher(for: NSMenu.didEndTrackingNotification))
@@ -273,6 +302,9 @@ final class IslandController: ObservableObject {
         } else {
             if input == nil { installMonitors() }
             if next == .expanded { updateHitTest(pointer) }
+            if next == .compact && options.mode == .floating {
+                window.ignoresMouseEvents = !overCapsule(pointer, profile: snapshot)
+            }
         }
         expiry?.cancel()
         if let deadline = [policy.pauseDeadline, policy.hudDeadline].filter({ $0 > instant }).min() {
@@ -284,21 +316,49 @@ final class IslandController: ObservableObject {
     }
 
     private func installMonitors() {
-        guard monitors.isEmpty else { return }
-        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged,
-                                          .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown]
-        if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
-            self?.handle(event)
+        if monitors.isEmpty {
+            let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged,
+                                              .rightMouseDown, .otherMouseDown, .scrollWheel]
+            if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
+                guard let self else { return event }
+                let wasCompact = phase == .compact && event.type == .leftMouseDown && event.window === window
+                handle(event, global: false)
+                // The opening press must not also activate a control in the new panel.
+                return wasCompact && phase == .expanded ? nil : event
+            }) { monitors.append(local) }
+            if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] event in
+                self?.handle(event, global: true)
+            }) { monitors.append(global) }
+        }
+        installKeyMonitors()
+    }
+
+    /// Escape only works while the panel is focused or receives the key event
+    /// itself. A system-wide monitor is best effort: sandboxed apps may not be
+    /// able to obtain the accessibility trust it requires.
+    private func installKeyMonitors() {
+        if keyMonitor == nil, let local = NSEvent.addLocalMonitorForEvents(matching: [.keyDown], handler: { [weak self] event in
+            self?.handle(event, global: false)
             return event
-        }) { monitors.append(local) }
-        if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] event in
-            self?.handle(event)
-        }) { monitors.append(global) }
+        }) { keyMonitor = local }
+        if AXIsProcessTrusted() {
+            if globalKeyMonitor == nil {
+                globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+                    self?.handle(event, global: true)
+                }
+            }
+        } else if let globalKeyMonitor {
+            NSEvent.removeMonitor(globalKeyMonitor)
+            self.globalKeyMonitor = nil
+        }
     }
 
     private func removeMonitors() {
         monitors.forEach { NSEvent.removeMonitor($0) }
         monitors.removeAll()
+        [keyMonitor, globalKeyMonitor].compactMap { $0 }.forEach { NSEvent.removeMonitor($0) }
+        keyMonitor = nil
+        globalKeyMonitor = nil
     }
 
     private func close() {
@@ -317,28 +377,52 @@ final class IslandController: ObservableObject {
         window.ignoresMouseEvents = !path.contains(point) && !pressed
     }
 
-    private func handle(_ event: NSEvent) {
-        handlePointer(event.type, point: pointer,
-                      escape: event.type == .keyDown && event.keyCode == 53)
+    private func overCapsule(_ point: CGPoint, profile: IslandProfile) -> Bool {
+        let height = profile.height
+        guard height >= 16 else { return false }
+        let rect = CGRect(x: profile.frame.midX - (height + 60) / 2,
+                          y: profile.frame.maxY - height - 2,
+                          width: height + 60, height: height)
+        return NSBezierPath(roundedRect: rect, xRadius: height / 2,
+                            yRadius: height / 2).contains(point)
     }
 
-    func handlePointer(_ type: NSEvent.EventType, point: CGPoint, escape: Bool = false) {
+    private func isHoverTarget(_ point: CGPoint, profile: IslandProfile) -> Bool {
+        profile.hotZone.contains(point) || (options.mode == .floating && overCapsule(point, profile: profile))
+    }
+
+    private func handle(_ event: NSEvent, global: Bool) {
+        handlePointer(event.type, point: pointer,
+                      escape: event.type == .keyDown && event.keyCode == 53,
+                      global: global)
+    }
+
+    func handlePointer(_ type: NSEvent.EventType, point: CGPoint, escape: Bool = false,
+                       global: Bool = false) {
         guard !stopped, windowVisible, let profile, !preferences.locked, !original else { return }
-        let hot = profile.hotZone.contains(point)
+        let hot = isHoverTarget(point, profile: profile)
         if !hot { blockedUntilExit = false }
         if type == .keyDown {
             cancelDwell()
-            if escape && phase == .expanded && !menuTracking { close() }
+            let acceptsEscape = !global || NSApp.isActive || window?.frame.contains(point) == true
+            if escape && phase == .expanded && !menuTracking && acceptsEscape { close() }
             return
         }
         if type != .mouseMoved || !hot { cancelDwell() }
         if phase == .expanded {
-            if fileDrag && profile.frame.contains(point) == false {
-                close()
-                return
-            }
+            let overPanel = window?.frame.contains(point) == true
             updateHitTest(point)
-            if window?.frame.contains(point) == true && !fileDrag {
+            if fileDrag {
+                // A file drag keeps the panel alive until the drag ends, even
+                // when the pointer leaves the panel. After release the normal
+                // dismissal delay applies.
+                if pressed {
+                    dismissal?.cancel()
+                    dismissal = nil
+                } else {
+                    scheduleDismiss(after: 250)
+                }
+            } else if overPanel {
                 dismissal?.cancel()
                 dismissal = nil
             } else {
@@ -346,11 +430,20 @@ final class IslandController: ObservableObject {
             }
             return
         }
-        let avoid = profile.frame.contains(point) && abs(point.x - profile.frame.midX) <= 52
+        let avoid = options.mode != .floating && profile.frame.contains(point) && abs(point.x - profile.frame.midX) <= 52
             && point.y >= profile.frame.maxY - 26
         if avoid != policy.avoiding {
             policy.avoiding = avoid
             refresh()
+        }
+        if options.mode == .floating && phase == .compact {
+            let over = overCapsule(point, profile: profile)
+            window?.ignoresMouseEvents = !over
+            if over && type == .leftMouseDown && !menuTracking {
+                model.open()
+                refresh()
+                return
+            }
         }
         guard hot, dwell == nil, !blockedUntilExit, !menuTracking,
               type == .mouseMoved, !pressed,
@@ -363,7 +456,7 @@ final class IslandController: ObservableObject {
             dwell = nil
             guard model.screenUUID == id, windowVisible, !preferences.locked, !menuTracking,
                   preferences.hoverEnabled, !pressed, let current = self.profile,
-                  current.mayHover(options), current.hotZone.contains(pointer) else { return }
+                  current.mayHover(options), isHoverTarget(pointer, profile: current) else { return }
             model.open()
             refresh()
         }
@@ -420,9 +513,14 @@ struct FloatingIsland: View {
                     .transition(reduceMotion ? .opacity : .scale(scale: 0.9, anchor: .top).combined(with: .opacity))
             } else if controller.phase == .compact, let height = controller.profile?.height {
                 HStack(spacing: 8) {
-                    Image(nsImage: music.albumArt)
-                        .resizable().scaledToFill()
-                        .frame(width: height - 4, height: height - 4).clipShape(Circle())
+                    Group {
+                        if music.isPlaying || controller.hasRecentPlayback {
+                            Image(nsImage: music.albumArt).resizable().scaledToFill()
+                        } else {
+                            Image(systemName: "sparkles").resizable().scaledToFit().padding(2)
+                        }
+                    }
+                    .frame(width: height - 4, height: height - 4).clipShape(Circle())
                     IslandSpectrum(playing: music.isPlaying && !reduceMotion)
                         .frame(width: 36, height: height - 6)
                 }
