@@ -424,6 +424,9 @@ struct NotchHomeView: View {
     @ObservedObject var batteryModel = BatteryStatusViewModel.shared
     @ObservedObject var coordinator = BoringViewCoordinator.shared
     let albumArtNamespace: Namespace.ID
+    var floating = false
+    @State private var accessoriesReady = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
@@ -431,8 +434,13 @@ struct NotchHomeView: View {
                 mainContent
             }
         }
-        // simplified: use a straightforward opacity transition
-        .transition(.opacity)
+        .transition(floating ? .identity : .opacity)
+        .task {
+            guard floating, !accessoriesReady else { return }
+            if !reduceMotion { try? await Task.sleep(for: .milliseconds(110)) }
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.12)) { accessoriesReady = true }
+        }
     }
 
     private var shouldShowCamera: Bool {
@@ -443,7 +451,9 @@ struct NotchHomeView: View {
         HStack(alignment: .top, spacing: (shouldShowCamera && Defaults[.showCalendar]) ? 10 : 15) {
             MusicPlayerView(albumArtNamespace: albumArtNamespace)
 
-            if Defaults[.showCalendar] {
+            if Defaults[.showCalendar] && floating && !accessoriesReady {
+                Color.clear.frame(width: shouldShowCamera ? 170 : 215)
+            } else if Defaults[.showCalendar] {
                 CalendarView()
                     .frame(width: shouldShowCamera ? 170 : 215)
                     .onHover { isHovering in
@@ -453,7 +463,9 @@ struct NotchHomeView: View {
                     .transition(.opacity)
             }
 
-            if shouldShowCamera {
+            if shouldShowCamera && floating && !accessoriesReady {
+                Color.clear.aspectRatio(1, contentMode: .fit)
+            } else if shouldShowCamera {
                 CameraPreviewView(webcamManager: webcamManager)
                     .scaledToFit()
                     .opacity(vm.notchState == .closed ? 0 : 1)
@@ -461,8 +473,8 @@ struct NotchHomeView: View {
                     .animation(.interactiveSpring(response: 0.32, dampingFraction: 0.76, blendDuration: 0), value: shouldShowCamera)
             }
         }
-        .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .top)), removal: .opacity))
-        .blur(radius: vm.notchState == .closed ? 30 : 0)
+        .transition(floating ? .identity : .asymmetric(insertion: .opacity.combined(with: .move(edge: .top)), removal: .opacity))
+        .blur(radius: !floating && vm.notchState == .closed ? 30 : 0)
     }
 }
 

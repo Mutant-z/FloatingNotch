@@ -17,6 +17,7 @@ import SwiftUIIntrospect
 struct ContentView: View {
     @EnvironmentObject var vm: BoringViewModel
     var floating = false
+    var islandNamespace: Namespace.ID?
     @ObservedObject var webcamManager = WebcamManager.shared
 
     @ObservedObject var coordinator = BoringViewCoordinator.shared
@@ -101,7 +102,7 @@ struct ContentView: View {
                         : cornerRadiusInsets.closed.bottom
                     )
                     .padding([.horizontal, .bottom], vm.notchState == .open ? 12 : 0)
-                    .background(.black)
+                    .background(floating ? Color.clear : Color.black)
                     .clipShape(floating ? AnyShape(RoundedRectangle(cornerRadius: 20)) : AnyShape(currentNotchShape))
                     .overlay(alignment: .top) {
                         Rectangle()
@@ -111,7 +112,7 @@ struct ContentView: View {
                             .opacity(floating ? 0 : 1)
                     }
                     .shadow(
-                        color: ((vm.notchState == .open || isHovering) && Defaults[.enableShadow])
+                        color: (!floating && (vm.notchState == .open || isHovering) && Defaults[.enableShadow])
                             ? .black.opacity(0.7) : .clear, radius: Defaults[.cornerRadiusScaling] ? 6 : 4
                     )
                     .padding(
@@ -121,7 +122,7 @@ struct ContentView: View {
                 
                 mainLayout
                     .frame(height: vm.notchState == .open ? vm.notchSize.height : nil)
-                    .conditionalModifier(true) { view in
+                    .conditionalModifier(!floating) { view in
                         let openAnimation = Animation.spring(response: 0.42, dampingFraction: 0.8, blendDuration: 0)
                         let closeAnimation = Animation.spring(response: 0.45, dampingFraction: 1.0, blendDuration: 0)
                         
@@ -134,7 +135,7 @@ struct ContentView: View {
                         if floating { isHovering = hovering } else { handleHover(hovering) }
                     }
                     .onTapGesture {
-                        doOpen()
+                        if !floating { doOpen() }
                     }
                     .conditionalModifier(Defaults[.enableGestures]) { view in
                         view
@@ -348,13 +349,13 @@ struct ContentView: View {
                 VStack {
                     switch vm.currentView {
                     case .home:
-                        NotchHomeView(albumArtNamespace: albumArtNamespace)
+                        NotchHomeView(albumArtNamespace: islandNamespace ?? albumArtNamespace, floating: floating)
                     case .shelf:
                         ShelfView()
                     }
                 }
                 .transition(
-                    .scale(scale: 0.8, anchor: .top)
+                    floating ? .identity : .scale(scale: 0.8, anchor: .top)
                     .combined(with: .opacity)
                     .animation(.smooth(duration: 0.35))
                 )

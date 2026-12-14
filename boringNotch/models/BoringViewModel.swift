@@ -192,12 +192,12 @@ class BoringViewModel: NSObject, ObservableObject {
         return false
     }
 
-    func open() {
+    func open(refreshMusic: Bool = true) {
         self.notchSize = openNotchSize
         self.notchState = .open
         
         // Force music information update when notch is opened
-        MusicManager.shared.forceUpdate()
+        if refreshMusic { MusicManager.shared.forceUpdate() }
     }
 
     func close() {

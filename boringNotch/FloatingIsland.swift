@@ -70,7 +70,8 @@ struct IslandSettings: View {
 }
 
 private struct EscPermissionRow: View {
-    @State private var trusted = AXIsProcessTrusted()
+    private typealias PermissionState = State<Bool>
+    @PermissionState private var trusted = AXIsProcessTrusted()
 
     var body: some View {
         HStack {
@@ -105,7 +106,10 @@ final class IslandController: ObservableObject {
         let locked: Bool
     }
 
-    var hasRecentPlayback: Bool { policy.pauseDeadline > now }
+    @Published private(set) var showArtwork = false
+    @Published private(set) var playing = false
+    private var expandedRect: CGRect { profile?.panel(openNotchSize) ?? .zero }
+    private var presentedSize: CGSize?
 
     private var policy = IslandPolicy()
     private var options = IslandOptions()
@@ -152,6 +156,11 @@ final class IslandController: ObservableObject {
             .merge(with: workspace.publisher(for: NSWorkspace.didWakeNotification),
                    center.publisher(for: NSApplication.didChangeScreenParametersNotification))
             .sink { [weak self] _ in self?.reset() }.store(in: &subscriptions)
+        center.publisher(for: NSApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in
+                guard let self, !monitors.isEmpty else { return }
+                installKeyMonitors()
+            }.store(in: &subscriptions)
         center.publisher(for: .openFloatingIsland)
             .sink { [weak self] note in
                 guard let self, let screen, !preferences.locked, windowVisible else { return }
@@ -160,22 +169,21 @@ final class IslandController: ObservableObject {
                 } else if preferences.allDisplays && !screen.frame.contains(pointer) {
                     return
                 }
-                model.open()
-                refresh()
+                guard original || profile?.fullscreen != nil else { return }
+                openPanel()
                 dismissal?.cancel()
                 dismissal = nil
                 scheduleDismiss(after: 3000)
             }.store(in: &subscriptions)
         center.publisher(for: .islandFileDrag)
             .sink { [weak self] note in
-                guard let self, !original, !preferences.locked, !fileDrag,
+                guard let self, !original, !preferences.locked, !fileDrag, profile?.fullscreen == false,
                       let id = note.object as? String, id == model.screenUUID else { return }
                 dismissal?.cancel()
                 dismissal = nil
                 fileDrag = true
-                model.open()
                 model.currentView = .shelf
-                refresh()
+                openPanel()
                 if !pressed { scheduleDismiss(after: 250) }
             }.store(in: &subscriptions)
         center.publisher(for: NSMenu.didBeginTrackingNotification)
@@ -194,10 +202,9 @@ final class IslandController: ObservableObject {
             .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.reset() }.store(in: &subscriptions)
-        model.$notchState.dropFirst().receive(on: DispatchQueue.main)
+        model.$notchState.removeDuplicates().dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] state in
-                guard let self else { return }
-                if state == .closed { self.window?.ignoresMouseEvents = true }
+                guard let self, state == model.notchState, (state == .open) != (phase == .expanded) else { return }
                 refresh()
             }.store(in: &subscriptions)
         MusicManager.shared.$isPlaying.removeDuplicates().dropFirst().receive(on: DispatchQueue.main)
@@ -209,7 +216,7 @@ final class IslandController: ObservableObject {
         BoringViewCoordinator.shared.$sneakPeek.receive(on: DispatchQueue.main)
             .sink { [weak self] peek in
                 guard let self, peek.show, peek.type != .music, peek.type != .battery,
-                      peek.type != .download, !original, !preferences.locked else { return }
+                      peek.type != .download, !original, !preferences.locked, profile?.fullscreen == false else { return }
                 policy.hudDeadline = now + 1.2
                 refresh()
             }.store(in: &subscriptions)
@@ -237,6 +244,7 @@ final class IslandController: ObservableObject {
         settling?.cancel()
         settling = nil
         fileDrag = false
+        presentedSize = nil
         blockedUntilExit = false
         policy = IslandPolicy()
     }
@@ -246,7 +254,7 @@ final class IslandController: ObservableObject {
         clearInteraction()
         if model.notchState == .open && (!original || screen.map(preferences.usesIsland) == true) { model.close() }
         settling = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(350))
+            try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled, let self else { return }
             settling = nil
             refresh()
@@ -281,13 +289,19 @@ final class IslandController: ObservableObject {
             fullscreen: settling == nil ? FullscreenMediaDetector.shared.activeScreens?.contains(id) : nil)
         if profile != snapshot { profile = snapshot }
         let instant = now
-        let next = policy.phase(profile: snapshot, options: options, playing: MusicManager.shared.isPlaying,
+        if model.notchState == .closed { policy.explicitFullscreenOpen = false }
+        let isPlaying = MusicManager.shared.isPlaying
+        let hasArtwork = isPlaying || policy.pauseDeadline > instant
+        if playing != isPlaying { playing = isPlaying }
+        if showArtwork != hasArtwork { showArtwork = hasArtwork }
+        let next = policy.phase(profile: snapshot, options: options, playing: isPlaying,
             musicEnabled: BoringViewCoordinator.shared.musicLiveActivityEnabled,
             open: model.notchState == .open, locked: preferences.locked, now: instant)
-        let frame = snapshot.panel(next == .expanded ? openNotchSize : windowSize)
+        let frame = snapshot.panel(windowSize)
         if next != .expanded { window.ignoresMouseEvents = true }
-        if window.frame != frame { window.setFrame(frame, display: true) }
+        if window.frame != frame { window.setFrame(frame, display: false) }
         if phase != next {
+            if next != .expanded || phase == .hud { presentedSize = nil }
             phase = next
             if next == .expanded {
                 cancelDwell()
@@ -300,7 +314,7 @@ final class IslandController: ObservableObject {
         if preferences.locked {
             removeMonitors()
         } else {
-            if input == nil { installMonitors() }
+            if input == nil && monitors.isEmpty { installMonitors() }
             if next == .expanded { updateHitTest(pointer) }
             if next == .compact && options.mode == .floating {
                 window.ignoresMouseEvents = !overCapsule(pointer, profile: snapshot)
@@ -361,6 +375,12 @@ final class IslandController: ObservableObject {
         globalKeyMonitor = nil
     }
 
+    private func openPanel() {
+        policy.explicitFullscreenOpen = profile?.fullscreen == true
+        model.open(refreshMusic: original)
+        refresh()
+    }
+
     private func close() {
         guard !SharingStateManager.shared.preventNotchClose else { return }
         window?.ignoresMouseEvents = true
@@ -372,26 +392,40 @@ final class IslandController: ObservableObject {
     }
 
     private func updateHitTest(_ point: CGPoint) {
-        guard let window else { return }
-        let path = NSBezierPath(roundedRect: window.frame, xRadius: 20, yRadius: 20)
-        window.ignoresMouseEvents = !path.contains(point) && !pressed
+        guard let window, let profile else { return }
+        let rect = presentedSize.map { profile.panel($0) } ?? expandedRect
+        let radius = min(rect.height / 2, 24)
+        let inside = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).contains(point)
+        let ignore = !inside && !pressed
+        if window.ignoresMouseEvents != ignore { window.ignoresMouseEvents = ignore }
+    }
+
+    func trackPresentation(_ size: CGSize) {
+        guard !stopped, !original, phase != .hud else { return }
+        presentedSize = size
+        if phase == .expanded { updateHitTest(pointer) }
+    }
+
+    private func overPanel(_ point: CGPoint) -> Bool {
+        NSBezierPath(roundedRect: expandedRect, xRadius: 24, yRadius: 24).contains(point)
     }
 
     private func overCapsule(_ point: CGPoint, profile: IslandProfile) -> Bool {
         let height = profile.height
-        guard height >= 16 else { return false }
-        let rect = CGRect(x: profile.frame.midX - (height + 60) / 2,
-                          y: profile.frame.maxY - height - 2,
-                          width: height + 60, height: height)
-        return NSBezierPath(roundedRect: rect, xRadius: height / 2,
+        guard height > 0 else { return false }
+        return NSBezierPath(roundedRect: profile.capsule, xRadius: height / 2,
                             yRadius: height / 2).contains(point)
     }
 
     private func isHoverTarget(_ point: CGPoint, profile: IslandProfile) -> Bool {
-        profile.hotZone.contains(point) || (options.mode == .floating && overCapsule(point, profile: profile))
+        profile.hotZone.contains(point) || (phase == .compact && options.mode == .floating && overCapsule(point, profile: profile))
     }
 
     private func handle(_ event: NSEvent, global: Bool) {
+        let fullscreenKey = event.type == .keyDown && !event.isARepeat && (event.keyCode == 53 || event.keyCode == 3)
+        if global && (fullscreenKey || (event.type == .leftMouseUp && profile?.frame.contains(pointer) == true)) {
+            FullscreenMediaDetector.shared.scheduleCoverageCheck()
+        }
         handlePointer(event.type, point: pointer,
                       escape: event.type == .keyDown && event.keyCode == 53,
                       global: global)
@@ -401,16 +435,18 @@ final class IslandController: ObservableObject {
                        global: Bool = false) {
         guard !stopped, windowVisible, let profile, !preferences.locked, !original else { return }
         let hot = isHoverTarget(point, profile: profile)
+        if hot && type == .mouseMoved && dwell == nil && input == nil {
+            FullscreenMediaDetector.shared.scheduleCoverageCheck()
+        }
         if !hot { blockedUntilExit = false }
         if type == .keyDown {
             cancelDwell()
-            let acceptsEscape = !global || NSApp.isActive || window?.frame.contains(point) == true
+            let acceptsEscape = !global || NSApp.isActive || overPanel(point)
             if escape && phase == .expanded && !menuTracking && acceptsEscape { close() }
             return
         }
         if type != .mouseMoved || !hot { cancelDwell() }
         if phase == .expanded {
-            let overPanel = window?.frame.contains(point) == true
             updateHitTest(point)
             if fileDrag {
                 // A file drag keeps the panel alive until the drag ends, even
@@ -422,7 +458,7 @@ final class IslandController: ObservableObject {
                 } else {
                     scheduleDismiss(after: 250)
                 }
-            } else if overPanel {
+            } else if overPanel(point) {
                 dismissal?.cancel()
                 dismissal = nil
             } else {
@@ -431,7 +467,7 @@ final class IslandController: ObservableObject {
             return
         }
         let avoid = options.mode != .floating && profile.frame.contains(point) && abs(point.x - profile.frame.midX) <= 52
-            && point.y >= profile.frame.maxY - 26
+            && point.y >= profile.frame.maxY - max(26, profile.height + 2)
         if avoid != policy.avoiding {
             policy.avoiding = avoid
             refresh()
@@ -440,8 +476,7 @@ final class IslandController: ObservableObject {
             let over = overCapsule(point, profile: profile)
             window?.ignoresMouseEvents = !over
             if over && type == .leftMouseDown && !menuTracking {
-                model.open()
-                refresh()
+                openPanel()
                 return
             }
         }
@@ -449,7 +484,7 @@ final class IslandController: ObservableObject {
               type == .mouseMoved, !pressed,
               profile.mayHover(options), preferences.hoverEnabled else { return }
         let id = model.screenUUID
-        let optionsDelay = options.dwell
+        let optionsDelay = profile.fullscreen == true ? max(600, options.dwell) : options.dwell
         dwell = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(optionsDelay))
             guard !Task.isCancelled, let self else { return }
@@ -457,8 +492,7 @@ final class IslandController: ObservableObject {
             guard model.screenUUID == id, windowVisible, !preferences.locked, !menuTracking,
                   preferences.hoverEnabled, !pressed, let current = self.profile,
                   current.mayHover(options), isHoverTarget(pointer, profile: current) else { return }
-            model.open()
-            refresh()
+            openPanel()
         }
     }
 
@@ -472,7 +506,7 @@ final class IslandController: ObservableObject {
             if menuTracking || model.isBatteryPopoverActive || model.anyDropZoneTargeting
                 || SharingStateManager.shared.preventNotchClose || pressed {
                 scheduleDismiss(after: 250)
-            } else if fileDrag || window?.frame.contains(pointer) != true {
+            } else if fileDrag || !(original ? window?.frame.contains(pointer) == true : overPanel(pointer)) {
                 close()
             }
         }
@@ -483,64 +517,131 @@ private struct IslandSpectrum: View {
     let playing: Bool
 
     var body: some View {
-        HStack(spacing: 3) {
-            ForEach(0..<6, id: \.self) { index in
-                Capsule()
-                    .phaseAnimator(playing ? [false, true] : [false]) { bar, tall in
-                        bar.scaleEffect(y: tall ? 1 : (index.isMultiple(of: 2) ? 0.35 : 0.55))
-                    } animation: { _ in
-                        .easeInOut(duration: 0.24 + Double(index % 4) * 0.08)
-                    }
+        TimelineView(.animation(minimumInterval: ProcessInfo.processInfo.isLowPowerModeEnabled ? 1 / 15 : 1 / 30,
+                                paused: !playing)) { timeline in
+            Canvas { context, size in
+                let time = timeline.date.timeIntervalSinceReferenceDate
+                let width = (size.width - 15) / 6
+                for index in 0..<6 {
+                    let offset = Double(index)
+                    let amplitude = playing ? 0.63 + 0.34 * sin(time * (7 + offset * 0.9) + offset * 2) : 0.28
+                    let height = max(width, size.height * amplitude)
+                    let rect = CGRect(x: offset * (width + 3), y: (size.height - height) / 2,
+                                      width: width, height: height)
+                    context.fill(Path(roundedRect: rect, cornerRadius: width / 2), with: .color(.white.opacity(0.9)))
+                }
             }
         }
     }
 }
 
+private struct IslandCompactView: View {
+    let metrics: IslandLayoutMetrics
+    let playing: Bool
+    let showArtwork: Bool
+    let namespace: Namespace.ID
+    @ObservedObject private var artwork = MusicManager.shared.islandArtwork
+
+    var body: some View {
+        HStack(spacing: metrics.spacing) {
+            Group {
+                if showArtwork {
+                    let shape = RoundedRectangle(cornerRadius: metrics.artworkSize * 0.22, style: .continuous)
+                    Image(nsImage: artwork.image).resizable().interpolation(.high).scaledToFill()
+                        .clipShape(shape)
+                        .overlay(shape.strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
+                        .matchedGeometryEffect(id: "albumArt", in: namespace)
+                } else {
+                    Image(systemName: "sparkles").resizable().scaledToFit().padding(2)
+                }
+            }
+            .frame(width: metrics.artworkSize, height: metrics.artworkSize)
+            IslandSpectrum(playing: playing).frame(width: metrics.spectrumWidth, height: metrics.height - 8)
+        }
+        .foregroundStyle(.white)
+        .padding(.leading, metrics.leading).padding(.trailing, metrics.trailing)
+        .frame(height: metrics.height)
+        .accessibilityLabel(showArtwork ? artwork.title : "FloatingNotch")
+    }
+}
+
+private struct IslandHUD: View {
+    @ObservedObject private var coordinator = BoringViewCoordinator.shared
+
+    var body: some View {
+        HStack {
+            Image(systemName: coordinator.sneakPeek.icon.isEmpty ? "slider.horizontal.3" : coordinator.sneakPeek.icon)
+            ProgressView(value: min(1, max(0, Double(coordinator.sneakPeek.value))))
+                .frame(width: 116)
+        }
+        .foregroundStyle(.white).tint(.white).padding(.horizontal, 12)
+        .frame(height: 24).background(.black, in: Capsule()).padding(.top, 2)
+    }
+}
+
+private struct IslandContainer: View {
+    let metrics: IslandLayoutMetrics
+    let phase: IslandPolicy.Phase
+    let playing: Bool
+    let showArtwork: Bool
+    let trackPresentation: (CGSize) -> Void
+    @Namespace private var artworkNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let expanded = phase == .expanded
+        let size = expanded ? openNotchSize : metrics.size
+        let shape = RoundedRectangle(cornerRadius: expanded ? 24 : metrics.height / 2, style: .continuous)
+        let animation = Animation.spring(response: expanded ? 0.32 : 0.26,
+                                         dampingFraction: expanded ? 0.86 : 0.92, blendDuration: 0.1)
+        ZStack(alignment: .top) {
+            shape.fill(.black).frame(width: size.width, height: size.height)
+                .onGeometryChange(for: CGSize.self, of: { $0.size }, action: trackPresentation)
+            if expanded {
+                ContentView(floating: true, islandNamespace: reduceMotion ? nil : artworkNamespace)
+                    .frame(width: openNotchSize.width, height: openNotchSize.height, alignment: .top)
+                    .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: reduceMotion ? 0.08 : 0.14)
+                        .delay(reduceMotion ? 0 : 0.08)), removal: .opacity.animation(.easeOut(duration: 0.08))))
+                    .task {
+                        try? await Task.sleep(for: .milliseconds(320))
+                        if !Task.isCancelled { MusicManager.shared.forceUpdate() }
+                    }
+            } else if phase == .compact {
+                IslandCompactView(metrics: metrics, playing: playing && !reduceMotion,
+                                  showArtwork: showArtwork, namespace: artworkNamespace)
+                    .transition(.opacity.animation(.easeOut(duration: 0.08)))
+            }
+        }
+        .frame(width: openNotchSize.width, height: openNotchSize.height, alignment: .top)
+        .mask(alignment: .top) { shape.frame(width: size.width, height: size.height) }
+        .padding(.top, expanded ? 0 : metrics.topOffset)
+        .opacity(phase == .hidden ? 0 : 1)
+        .allowsHitTesting(phase != .hidden)
+        .accessibilityHidden(phase == .hidden)
+        .animation(reduceMotion ? nil : animation, value: expanded)
+    }
+}
+
 struct FloatingIsland: View {
     @ObservedObject var controller: IslandController
-    @ObservedObject var model: BoringViewModel
-    @ObservedObject private var music = MusicManager.shared
-    @ObservedObject private var coordinator = BoringViewCoordinator.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let model: BoringViewModel
+    @AppStorage("musicLiveActivityEnabled") private var musicEnabled = true
 
     var body: some View {
         ZStack(alignment: .top) {
             Color.clear
             if controller.original {
                 ContentView()
-            } else if controller.phase == .expanded {
-                ContentView(floating: true)
-                    .transition(reduceMotion ? .opacity : .scale(scale: 0.9, anchor: .top).combined(with: .opacity))
-            } else if controller.phase == .compact, let height = controller.profile?.height {
-                HStack(spacing: 8) {
-                    Group {
-                        if music.isPlaying || controller.hasRecentPlayback {
-                            Image(nsImage: music.albumArt).resizable().scaledToFill()
-                        } else {
-                            Image(systemName: "sparkles").resizable().scaledToFit().padding(2)
-                        }
-                    }
-                    .frame(width: height - 4, height: height - 4).clipShape(Circle())
-                    IslandSpectrum(playing: music.isPlaying && !reduceMotion)
-                        .frame(width: 36, height: height - 6)
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10).frame(height: height)
-                .background(.black, in: Capsule()).padding(.top, 2)
-                .accessibilityLabel(music.songTitle)
             } else if controller.phase == .hud {
-                HStack {
-                    Image(systemName: coordinator.sneakPeek.icon.isEmpty ? "slider.horizontal.3" : coordinator.sneakPeek.icon)
-                    ProgressView(value: min(1, max(0, Double(coordinator.sneakPeek.value))))
-                        .frame(width: 116)
-                }
-                .foregroundStyle(.white).tint(.white).padding(.horizontal, 12)
-                .frame(height: 24).background(.black, in: Capsule()).padding(.top, 2)
+                IslandHUD()
+            } else if let profile = controller.profile, profile.fullscreen == false || controller.phase == .expanded {
+                IslandContainer(metrics: profile.metrics, phase: controller.phase,
+                                playing: controller.playing, showArtwork: controller.showArtwork,
+                                trackPresentation: controller.trackPresentation)
             }
         }
-        .animation(reduceMotion ? .linear(duration: 0.08) : .easeOut(duration: 0.16), value: controller.phase)
         .onAppear { controller.start() }
         .onDisappear { controller.stop() }
-        .onChange(of: coordinator.musicLiveActivityEnabled) { controller.refresh() }
+        .onChange(of: musicEnabled) { controller.refresh() }
     }
 }

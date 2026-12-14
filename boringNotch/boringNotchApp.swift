@@ -358,7 +358,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         KeyboardShortcuts.onKeyDown(for: .toggleNotchOpen) { [weak self] in
-            Task { [weak self] in
+            Task { @MainActor [weak self] in
                 guard let self = self else { return }
 
                 let mouseLocation = NSEvent.mouseLocation
@@ -381,9 +381,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
                 switch viewModel.notchState {
                 case .closed:
-                    await MainActor.run {
-                        viewModel.open()
+                    if let id = viewModel.screenUUID, let screen = NSScreen.screen(withUUID: id),
+                       IslandPreferences.shared.usesIsland(screen) {
+                        NotificationCenter.default.post(name: .openFloatingIsland, object: id)
+                        return
                     }
+                    viewModel.open()
 
                     let task = Task { [weak viewModel] in
                         do {
@@ -395,9 +398,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                     self.closeNotchTask = task
                 case .open:
-                    await MainActor.run {
-                        viewModel.close()
-                    }
+                    viewModel.close()
                 }
             }
         }

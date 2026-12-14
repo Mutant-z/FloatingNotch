@@ -7,8 +7,11 @@ extension IslandPreferences {
 }
 class MusicManager: ObservableObject {
     static let shared = MusicManager()
+    @Published var bundleIdentifier: String? = "fixture.player"
     @Published var isPlaying = false
     var albumArt = NSImage()
+    let islandArtwork = IslandArtwork()
+    func forceUpdate() {}
     var songTitle = ""
 }
 enum Kind { case music, battery, download, volume }
@@ -22,10 +25,13 @@ class SharingStateManager {
     static let shared = SharingStateManager()
     var preventNotchClose = false
 }
+#if !canImport(MacroVisionKit)
 class FullscreenMediaDetector: ObservableObject {
     static let shared = FullscreenMediaDetector()
     @Published var activeScreens: Set<String>? = []
+    func scheduleCoverageCheck() {}
 }
+#endif
 class BoringViewModel: ObservableObject {
     enum State { case open, closed }
     enum Section { case shelf, home }
@@ -34,11 +40,12 @@ class BoringViewModel: ObservableObject {
     @Published var notchState = State.closed
     var isBatteryPopoverActive = false
     var anyDropZoneTargeting = false
-    func open() { notchState = .open }
+    func open(refreshMusic: Bool = true) { notchState = .open }
     func close() { notchState = .closed }
 }
 struct ContentView: View {
     var floating = false
+    var islandNamespace: Namespace.ID?
     var body: some View { Color.black }
 }
 let windowSize = CGSize(width:640,height:210)

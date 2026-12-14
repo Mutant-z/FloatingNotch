@@ -9,7 +9,7 @@ find boringNotch BoringNotchXPCHelper -name '*.swift' -print0 | xargs -0 swiftc 
 project=boringNotch.xcodeproj/project.pbxproj
 plutil -lint "$project" boringNotch/Info.plist boringNotch/boringNotch.entitlements BoringNotchXPCHelper/Info.plist
 swiftc -swift-version 5 BoringNotchXPCHelper/*.swift -o "$scratch/BoringNotchXPCHelper"
-for source in FloatingIsland IslandPolicy; do
+for source in IslandArtwork FloatingIsland IslandPolicy; do
   test "$(grep -Fc "$source.swift in Sources" "$project")" -eq 2
 done
 test "$(grep -Fc 'PRODUCT_BUNDLE_IDENTIFIER = local.floatingnotch.desktop;' "$project")" -eq 2
@@ -29,10 +29,17 @@ if grep -E 'LaunchAtLogin in Frameworks|productName = Sparkle|XCRemoteSwiftPacka
 fi
 git diff --check
 echo 'PASS: source parsing and project checks (not an application build)'
-swiftc -swift-version 5 boringNotch/IslandPolicy.swift boringNotch/FloatingIsland.swift \
+target="$(uname -m)-apple-macosx14.0"
+for module in Defaults MacroVisionKit; do
+  swiftc -target "$target" -parse-as-library -module-name "$module" -emit-module -emit-object \
+    -emit-module-path "$scratch/$module.swiftmodule" "Tests/Detector/$module.swift" -o "$scratch/$module.o"
+done
+swiftc -O -swift-version 5 -target "$target" -I "$scratch" "$scratch/Defaults.o" "$scratch/MacroVisionKit.o" \
+  boringNotch/observers/FullscreenMediaDetection.swift \
+  boringNotch/IslandPolicy.swift boringNotch/IslandArtwork.swift boringNotch/FloatingIsland.swift \
   Tests/Panel/*.swift -o "$scratch/panel"
 "$scratch/panel"
-swiftc -swift-version 5 -typecheck boringNotch/IslandPolicy.swift boringNotch/FloatingIsland.swift \
+swiftc -swift-version 5 -typecheck boringNotch/IslandPolicy.swift boringNotch/IslandArtwork.swift boringNotch/FloatingIsland.swift \
   boringNotch/extensions/NSScreen+UUID.swift Tests/Panel/Services.swift Tests/Acceptance/RealScreenCheck.swift
 swiftc -typecheck Tests/Profile.swift
 swiftc -swift-version 5 -typecheck boringNotch/extensions/NSScreen+UUID.swift

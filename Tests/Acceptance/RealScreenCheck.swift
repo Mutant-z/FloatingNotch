@@ -48,7 +48,20 @@ struct RealScreenCheck {
             print(String(format: "%@ · safeTop %.0f · reserved %.0f · capsule %.0f · 1x/2x %.0f",
                          screen.localizedName, screen.safeAreaInsets.top, reserved,
                          snapshot.height, screen.backingScaleFactor))
-            guard screen.safeAreaInsets.top == 0, snapshot.height >= 16 else { return nil }
+            if screen.safeAreaInsets.top > 0 {
+                let model = BoringViewModel()
+                model.screenUUID = id
+                let panel = NSPanel(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+                panel.isReleasedWhenClosed = false
+                let controller = IslandController(window: panel, model: model)
+                controller.start()
+                check(controller.original, "physical notch stays on original layout")
+                check(panel.frame == snapshot.panel(windowSize), "original window frame")
+                panel.close()
+                print("PASS: native notch routing and window placement on \(screen.localizedName)")
+                return nil
+            }
+            guard snapshot.height > 0 else { return nil }
             return (screen, id)
         }
         guard !eligible.isEmpty else {
@@ -125,10 +138,10 @@ struct RealScreenCheck {
         await pause(400)
         check(first.controller.phase == .expanded, "dwell expands on the real display")
         check(!first.panel.ignoresMouseEvents, "expanded panel receives clicks")
-        check(first.panel.frame == makeProfile(for: first.screen).panel(openNotchSize), "expanded panel frame")
+        check(first.panel.frame == makeProfile(for: first.screen).panel(windowSize), "fixed host frame")
 
         first.pointer.location = CGPoint(x: first.screen.frame.midX,
-                                         y: first.screen.frame.maxY - openNotchSize.height - 20)
+                                         y: first.screen.frame.maxY - openNotchSize.height - 10)
         first.controller.handlePointer(.mouseMoved, point: first.pointer.location)
         check(first.panel.ignoresMouseEvents, "expanded panel passes clicks outside its frame")
         await pause(400)
@@ -202,6 +215,16 @@ struct RealScreenCheck {
             check(session.controller.phase == .compact && session.panel.ignoresMouseEvents, "leaving restores capsule and passes clicks outside")
         }
 
+        FullscreenMediaDetector.shared.activeScreens = [first.id]
+        await pause(400)
+        for session in sessions {
+            let covered = session.id == first.id
+            check(session.controller.phase == (covered ? .hidden : .compact), "per-screen desktop persistence")
+            if covered { check(session.panel.ignoresMouseEvents, "fullscreen passes through in persistent mode") }
+        }
+        FullscreenMediaDetector.shared.activeScreens = []
+        await pause(400)
+        check(first.controller.phase == .compact, "persistent capsule returns after fullscreen")
         for session in sessions { session.panel.close() }
         await pause(100)
         for session in sessions { check(session.panel.ignoresMouseEvents, "closed window passes clicks") }
