@@ -93,6 +93,11 @@
 		F10A00082C5CAED300855D72 /* IslandPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10A00072C5CAED300855D72 /* IslandPolicy.swift */; };
 		F10A00182C5CAED300855D72 /* FloatingIsland.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10A00172C5CAED300855D72 /* FloatingIsland.swift */; };
 		F10A00282C5CAED300855D72 /* IslandArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10A00272C5CAED300855D72 /* IslandArtwork.swift */; };
+		F10A00382C5CAED300855D72 /* NotificationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10A00372C5CAED300855D72 /* NotificationModels.swift */; };
+		F10A00482C5CAED300855D72 /* NotificationQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10A00472C5CAED300855D72 /* NotificationQueue.swift */; };
+		F10A00582C5CAED300855D72 /* NotificationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10A00572C5CAED300855D72 /* NotificationCoordinator.swift */; };
+		F10A00682C5CAED300855D72 /* IslandNotificationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10A00672C5CAED300855D72 /* IslandNotificationView.swift */; };
+		F10A00782C5CAED300855D72 /* NotificationSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10A00772C5CAED300855D72 /* NotificationSettings.swift */; };
 		14CEF41A2C5CAED400855D72 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 14CEF4192C5CAED400855D72 /* Assets.xcassets */; };
 		14CEF41D2C5CAED400855D72 /* Preview Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 14CEF41C2C5CAED400855D72 /* Preview Assets.xcassets */; };
 		14D570B92C5E98A20011E668 /* drop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14D570B82C5E98A20011E668 /* drop.swift */; };
@@ -262,6 +267,11 @@
 		F10A00072C5CAED300855D72 /* IslandPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandPolicy.swift; sourceTree = "<group>"; };
 		F10A00172C5CAED300855D72 /* FloatingIsland.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingIsland.swift; sourceTree = "<group>"; };
 		F10A00272C5CAED300855D72 /* IslandArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandArtwork.swift; sourceTree = "<group>"; };
+		F10A00372C5CAED300855D72 /* NotificationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../BoringNotchXPCHelper/NotificationModels.swift; sourceTree = "<group>"; };
+		F10A00472C5CAED300855D72 /* NotificationQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationQueue.swift; sourceTree = "<group>"; };
+		F10A00572C5CAED300855D72 /* NotificationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationCoordinator.swift; sourceTree = "<group>"; };
+		F10A00672C5CAED300855D72 /* IslandNotificationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandNotificationView.swift; sourceTree = "<group>"; };
+		F10A00772C5CAED300855D72 /* NotificationSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationSettings.swift; sourceTree = "<group>"; };
 		14CEF4192C5CAED400855D72 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		14CEF41C2C5CAED400855D72 /* Preview Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Preview Assets.xcassets"; sourceTree = "<group>"; };
 		14CEF41E2C5CAED400855D72 /* boringNotch.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = boringNotch.entitlements; sourceTree = "<group>"; };
@@ -579,6 +589,11 @@
 				F10A00072C5CAED300855D72 /* IslandPolicy.swift */,
 				F10A00172C5CAED300855D72 /* FloatingIsland.swift */,
 				F10A00272C5CAED300855D72 /* IslandArtwork.swift */,
+				F10A00372C5CAED300855D72 /* NotificationModels.swift */,
+				F10A00472C5CAED300855D72 /* NotificationQueue.swift */,
+				F10A00572C5CAED300855D72 /* NotificationCoordinator.swift */,
+				F10A00672C5CAED300855D72 /* IslandNotificationView.swift */,
+				F10A00772C5CAED300855D72 /* NotificationSettings.swift */,
 				B17266E02C6532560031BA0D /* Localizable.xcstrings */,
 				14CEF4192C5CAED400855D72 /* Assets.xcassets */,
 				14A7E5962C65FD31008C1BE9 /* boring.m4a */,
@@ -986,6 +1001,11 @@
 				F10A00082C5CAED300855D72 /* IslandPolicy.swift in Sources */,
 				F10A00182C5CAED300855D72 /* FloatingIsland.swift in Sources */,
 				F10A00282C5CAED300855D72 /* IslandArtwork.swift in Sources */,
+				F10A00382C5CAED300855D72 /* NotificationModels.swift in Sources */,
+				F10A00482C5CAED300855D72 /* NotificationQueue.swift in Sources */,
+				F10A00582C5CAED300855D72 /* NotificationCoordinator.swift in Sources */,
+				F10A00682C5CAED300855D72 /* IslandNotificationView.swift in Sources */,
+				F10A00782C5CAED300855D72 /* NotificationSettings.swift in Sources */,
 				9A987A0D2C73CA66005CA465 /* ShelfView.swift in Sources */,
 				1132E5142E777B920068732D /* YouTubeMusicNetworking.swift in Sources */,
 				1132E5122E777B6E0068732D /* YouTubeMusicModels.swift in Sources */,

@@ -89,6 +89,30 @@ struct PanelCheck {
         controller.start()
         precondition(panel.ignoresMouseEvents && controller.phase == .hidden)
         checkRender(root, expected: .zero)
+        let events = NotificationCoordinator.shared.events
+        let banner = IslandNotification(bundleIdentifier: "fixture.player", appName: "Player", title: "Title", body: "Body")
+        events.send(("other", banner))
+        precondition(controller.phase == .hidden)
+        location = away
+        events.send(("flat", banner))
+        precondition(controller.phase == .notification && controller.banner == banner && model.notchState == .closed)
+        precondition(panel.ignoresMouseEvents && panel.frame.size == windowSize)
+        checkRender(root, expected: CGSize(width: 380, height: 80))
+        controller.trackPresentation(CGSize(width: 380, height: 80))
+        location = CGPoint(x: 720, y: 860)
+        controller.handlePointer(.mouseMoved, point: location)
+        precondition(!panel.ignoresMouseEvents)
+        controller.handlePointer(.keyDown, point: location, escape: true)
+        precondition(controller.banner == nil && controller.phase == .hidden && panel.ignoresMouseEvents)
+        events.send(("flat", banner))
+        IslandPreferences.shared.locked = true
+        try await Task.sleep(for: .milliseconds(80))
+        precondition(controller.phase == .hidden && controller.banner == nil && panel.ignoresMouseEvents)
+        events.send(("flat", banner))
+        IslandPreferences.shared.locked = false
+        try await Task.sleep(for: .milliseconds(350))
+        precondition(controller.phase == .hidden && controller.banner == nil)
+        location = hot
         // Persistent mode accepts the visible capsule, below the top-edge hot zone.
         IslandPreferences.shared.displays["flat"] = IslandOptions()
         try await Task.sleep(for: .milliseconds(450))
@@ -108,6 +132,8 @@ struct PanelCheck {
         controller.handlePointer(.leftMouseDown, point: location)
         precondition(controller.phase == .expanded)
         let fixedFrame = panel.frame
+        events.send(("flat", banner))
+        precondition(controller.phase == .expanded && controller.banner == nil)
         checkRender(root, expected: openNotchSize)
         let movingEdge = CGPoint(x: 900, y: 830)
         controller.trackPresentation(CGSize(width: 160, height: 60))
@@ -119,6 +145,11 @@ struct PanelCheck {
         let shadow = CGPoint(x: 720, y: 700)
         controller.handlePointer(.mouseMoved, point: shadow)
         precondition(panel.ignoresMouseEvents)
+        controller.handlePointer(.keyDown, point: location, escape: true)
+        precondition(controller.phase == .notification && controller.banner == banner)
+        controller.handlePointer(.keyDown, point: location, escape: true)
+        precondition(controller.phase == .compact)
+        controller.handlePointer(.leftMouseDown, point: location)
         for _ in 0..<50 {
             controller.handlePointer(.keyDown, point: location, escape: true)
             precondition(controller.phase == .compact && panel.frame == fixedFrame)
@@ -127,6 +158,8 @@ struct PanelCheck {
         }
         FullScreenMonitor.shared.send(["flat"])
         try await Task.sleep(for: .milliseconds(50))
+        events.send(("flat", banner))
+        precondition(controller.banner == nil)
         precondition(detector.activeScreens == ["flat"] && detector.fullscreenStatus["flat"] == false)
         precondition(controller.phase == .hidden && panel.ignoresMouseEvents && model.notchState == .closed)
         try await Task.sleep(for: .milliseconds(300))
@@ -149,6 +182,11 @@ struct PanelCheck {
         MusicManager.shared.isPlaying = true
         try await Task.sleep(for: .milliseconds(50))
         precondition(controller.showArtwork && controller.playing)
+        location = away
+        events.send(("flat", banner))
+        precondition(controller.phase == .notification)
+        NotificationCoordinator.shared.clear.send()
+        precondition(controller.phase == .compact && controller.playing && controller.banner == nil)
         MusicManager.shared.isPlaying = false
         try await Task.sleep(for: .milliseconds(50))
         precondition(controller.showArtwork && !controller.playing)
@@ -251,7 +289,15 @@ struct PanelCheck {
         BoringViewCoordinator.shared.sneakPeek = Peek(show: true, type: .volume)
         try await Task.sleep(for: .milliseconds(100))
         precondition(panel.ignoresMouseEvents && controller.phase == .hud)
+        events.send(("flat", banner))
+        precondition(controller.phase == .hud && controller.banner == nil)
         try await Task.sleep(for: .milliseconds(1250))
+        precondition(controller.phase == .notification)
+        FullScreenMonitor.shared.send(["flat"])
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(controller.banner == nil && controller.phase == .hidden && panel.ignoresMouseEvents)
+        FullScreenMonitor.shared.send([])
+        try await Task.sleep(for: .milliseconds(350))
         precondition(panel.ignoresMouseEvents && controller.phase == .compact)
         FullScreenMonitor.shared.send([])
         try await Task.sleep(for: .milliseconds(450))

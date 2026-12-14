@@ -74,6 +74,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             screenUnlockedObserver = nil
         }
         screenRefresh?.cancel()
+        NotificationCoordinator.shared.stop()
         MusicManager.shared.destroy()
         cleanupDragDetectors()
         cleanupWindows()
@@ -84,6 +85,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func onScreenLocked(_ notification: Notification) {
         cleanupDragDetectors()
         isScreenLocked = true
+        NotificationCoordinator.shared.configure(locked: true)
         IslandPreferences.shared.locked = isScreenLocked
         if !Defaults[.showOnLockScreen] {
             cleanupWindows()
@@ -95,6 +97,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     func onScreenUnlocked(_ notification: Notification) {
         isScreenLocked = false
+        NotificationCoordinator.shared.configure(locked: false)
         IslandPreferences.shared.locked = isScreenLocked
         if !Defaults[.showOnLockScreen] {
             adjustWindowPosition(changeAlpha: true)
@@ -272,6 +275,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NotificationCoordinator.shared.configure()
 
         NotificationCenter.default.addObserver(
             self,

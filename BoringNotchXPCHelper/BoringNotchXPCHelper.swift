@@ -11,6 +11,38 @@ import IOKit
 import CoreGraphics
 
 class BoringNotchXPCHelper: NSObject, BoringNotchXPCHelperProtocol {
+    weak var bannerConnection: NSXPCConnection?
+    private var banners: NotificationBannerObserver?
+
+    func startNotificationMonitoring(_ configuration: Data, with reply: @escaping (String) -> Void) {
+        DispatchQueue.main.async {
+            self.banners?.stop()
+            self.banners = nil
+            guard let connection = self.bannerConnection else { reply("signature"); return }
+            guard let config = try? JSONDecoder().decode(BannerConfiguration.self, from: configuration),
+                  config.rules.contains(where: { $0.enabled }) else { reply("empty"); return }
+            let observer = NotificationBannerObserver(config: config, deliver: { [weak connection] item in
+                guard let data = try? JSONEncoder().encode(item) else { return }
+                (connection?.remoteObjectProxy as? BannerReceiving)?.didReceiveNotification(data)
+            }, report: { [weak connection] status in
+                (connection?.remoteObjectProxy as? BannerReceiving)?.monitoringStatusChanged(status)
+            })
+            self.banners = observer
+            observer.start()
+            reply(observer.status)
+        }
+    }
+
+    func stopNotificationMonitoring() {
+        DispatchQueue.main.async {
+            self.banners?.stop()
+            self.banners = nil
+        }
+    }
+
+    func notificationMonitoringStatus(with reply: @escaping (String) -> Void) {
+        DispatchQueue.main.async { reply(self.banners?.status ?? "stopped") }
+    }
     
     @objc func isAccessibilityAuthorized(with reply: @escaping (Bool) -> Void) {
         reply(AXIsProcessTrusted())

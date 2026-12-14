@@ -1,6 +1,12 @@
 import SwiftUI
 import Combine
 
+final class XPCHelperClient {
+    static let shared = XPCHelperClient()
+    func isAccessibilityAuthorized() async -> Bool { false }
+    func requestAccessibilityAuthorization() {}
+}
+
 extension IslandPreferences {
     var allDisplays: Bool { false }
     var hoverEnabled: Bool { true }
@@ -29,6 +35,7 @@ class SharingStateManager {
 class FullscreenMediaDetector: ObservableObject {
     static let shared = FullscreenMediaDetector()
     @Published var activeScreens: Set<String>? = []
+    func permitsNotification(on id: String) async -> Bool { activeScreens?.contains(id) == false }
     func scheduleCoverageCheck() {}
 }
 #endif

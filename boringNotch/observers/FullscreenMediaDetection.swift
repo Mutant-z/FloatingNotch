@@ -79,6 +79,20 @@ final class FullscreenMediaDetector: ObservableObject {
         if next != activeScreens { activeScreens = next }
     }
 
+    func permitsNotification(on id: String) async -> Bool {
+        guard nativeScreens?.contains(id) == false,
+              let screen = NSScreen.screen(withUUID: id),
+              let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return false }
+        let display = CGDisplayBounds(number.uint32Value)
+        let bounds = await Self.windowBounds()
+        guard !Task.isCancelled, nativeScreens?.contains(id) == false else { return false }
+        let covered = bounds.contains { IslandProfile.coversDisplay(display, window: $0) }
+        if covered { coveredScreens.insert(id) }
+        else { coveredScreens.remove(id) }
+        publishScreens()
+        return !covered
+    }
+
     func scheduleCoverageCheck() {
         guard followUp == nil else { return }
         followUp = Task { [weak self] in
@@ -92,7 +106,7 @@ final class FullscreenMediaDetector: ObservableObject {
     private func refreshCoverage() {
         coverageTask?.cancel()
         let displays = NSScreen.screens.compactMap { screen -> (String, CGRect)? in
-            guard IslandPreferences.shared.usesIsland(screen), let id = screen.displayUUID,
+            guard let id = screen.displayUUID,
                   nativeScreens?.contains(id) == false,
                   let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
             return (id, CGDisplayBounds(number.uint32Value))

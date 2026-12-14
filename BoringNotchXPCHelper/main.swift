@@ -6,8 +6,23 @@
 //
 
 import Foundation
+import Security
 
 class ServiceDelegate: NSObject, NSXPCListenerDelegate {
+    private func hostRequirement() -> String? {
+        let host = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let identifier = "local.floatingnotch.desktop"
+        guard Bundle(url: host)?.bundleIdentifier == identifier else { return nil }
+        var code: SecStaticCode?
+        var info: CFDictionary?
+        guard SecStaticCodeCreateWithPath(host as CFURL, [], &code) == errSecSuccess, let code,
+              SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let hash = (info as? [String: Any])?[kSecCodeInfoUnique as String] as? Data, !hash.isEmpty else { return nil }
+        let requirement = "identifier \"\(identifier)\" and cdhash H\"\(hash.map { String(format: "%02x", $0) }.joined())\""
+        var parsed: SecRequirement?
+        guard SecRequirementCreateWithString(requirement as CFString, [], &parsed) == errSecSuccess else { return nil }
+        return requirement
+    }
     
     /// This method is where the NSXPCListener configures, accepts, and resumes a new incoming NSXPCConnection.
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection newConnection: NSXPCConnection) -> Bool {
@@ -18,6 +33,14 @@ class ServiceDelegate: NSObject, NSXPCListenerDelegate {
         
         // Next, set the object that the connection exports. All messages sent on the connection to this service will be sent to the exported object to handle. The connection retains the exported object.
         let exportedObject = BoringNotchXPCHelper()
+        if let requirement = hostRequirement() {
+            newConnection.setCodeSigningRequirement(requirement)
+            newConnection.remoteObjectInterface = NSXPCInterface(with: BannerReceiving.self)
+            exportedObject.bannerConnection = newConnection
+        }
+        newConnection.invalidationHandler = {
+            exportedObject.stopNotificationMonitoring()
+        }
         newConnection.exportedObject = exportedObject
         
         // Resuming the connection allows the system to deliver more incoming messages.

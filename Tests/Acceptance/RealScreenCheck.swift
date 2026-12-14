@@ -57,8 +57,17 @@ struct RealScreenCheck {
                 controller.start()
                 check(controller.original, "physical notch stays on original layout")
                 check(panel.frame == snapshot.panel(windowSize), "original window frame")
+                let message = IslandNotification(bundleIdentifier: "fixture", appName: "Test", title: "Title", body: "Body")
+                NotificationCoordinator.shared.events.send((id, message))
+                check(controller.phase == .notification, "physical notch receives banner")
+                check(controller.bannerSize?.height == screen.safeAreaInsets.top + 80, "content clears camera")
+                let root = FloatingIsland(controller: controller, model: model)
+                let renderer = ImageRenderer(content: root.frame(width: windowSize.width, height: windowSize.height))
+                check(renderer.cgImage != nil, "native notification renders")
+                NotificationCoordinator.shared.clear.send()
+                check(controller.original && controller.banner == nil, "restores native layout")
                 panel.close()
-                print("PASS: native notch routing and window placement on \(screen.localizedName)")
+                print("PASS: native notch routing, notification placement, rendering and restoration on \(screen.localizedName)")
                 return nil
             }
             guard snapshot.height > 0 else { return nil }

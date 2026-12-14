@@ -66,7 +66,8 @@ struct IslandProfile: Equatable {
 }
 
 struct IslandPolicy {
-    enum Phase: Equatable { case hidden, compact, hud, expanded }
+    enum Phase: Equatable { case hidden, compact, notification, hud, expanded }
+    var hasNotification = false
     var pauseDeadline: TimeInterval = 0
     var hudDeadline: TimeInterval = 0
     var avoiding = false
@@ -82,6 +83,7 @@ struct IslandPolicy {
         if fullscreen { return open && explicitFullscreenOpen ? .expanded : .hidden }
         if open { return .expanded }
         if options.showHUD && hudDeadline > now { return .hud }
+        if options.mode != .manual && hasNotification { return .notification }
         guard options.mode != .manual,
               profile.height > 0,
               profile.frame.width >= 100, !avoiding,
